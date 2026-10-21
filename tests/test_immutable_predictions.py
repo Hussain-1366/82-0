@@ -16,6 +16,8 @@ from nba_live.jobs.pregame_predict import freeze_pregame_prediction, prediction_
 async def test_immutable_predictions(tmp_path, monkeypatch):
     test_pred_dir = str(tmp_path / "predictions")
     monkeypatch.setenv("PREDICTIONS_DIR", test_pred_dir)
+    from nba_live.config import get_live_settings
+    get_live_settings.cache_clear()
 
     game_id = "0022699999"
     game_date_et = "2026-10-21"

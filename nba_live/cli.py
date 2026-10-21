@@ -104,6 +104,16 @@ def cmd_update_state(args: argparse.Namespace) -> None:
     print(f"  Total Games Applied:         {len(res.get('applied_game_ids', []))}\n")
 
 
+def cmd_status(args: argparse.Namespace) -> None:
+    """Show live status of games, predictions, and pipeline health."""
+    from nba_live.jobs.status import show_status
+
+    log_level = args.log_level or "WARNING"
+    _configure_logging(log_level)
+
+    asyncio.run(show_status())
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="nba_live",
@@ -129,6 +139,9 @@ def main() -> None:
 
     update_state_parser = sub.add_parser("update_state", help="Update feature state from archive")
     update_state_parser.set_defaults(func=cmd_update_state)
+
+    status_parser = sub.add_parser("status", help="Show live status of games, predictions, and pipeline health")
+    status_parser.set_defaults(func=cmd_status)
 
     args = parser.parse_args()
 

@@ -156,6 +156,7 @@ async def freeze_pregame_prediction(
     away_tricode: str,
     kind: str,  # "pregame_t20", "pregame_t5", or "pregame_late"
     tip_utc: datetime | None = None,
+    predictions_dir: str | None = None,
 ) -> str | None:
     """Freeze a pregame prediction for a single game.
 
@@ -164,7 +165,7 @@ async def freeze_pregame_prediction(
     Safety: Never predicts a game that has already tipped off.
     """
     settings = get_live_settings()
-    predictions_dir = settings.predictions_dir
+    predictions_dir = predictions_dir or settings.predictions_dir
     now_utc = datetime.now(timezone.utc)
 
     # 1. Check immutability guard FIRST (key is (game_id, kind) only)
