@@ -62,22 +62,17 @@ def get_git_sha() -> str:
 
 
 def compute_model_version(model_path: str, scaler_path: str) -> str:
-    """Compute short hash of model + scaler files plus git SHA."""
+    """Compute short hash of model + scaler files (sha256[:8], excluding git SHA)."""
     hasher = hashlib.sha256()
     try:
         with open(model_path, "rb") as f:
             hasher.update(f.read())
         with open(scaler_path, "rb") as f:
             hasher.update(f.read())
-        short_hash = hasher.hexdigest()[:8]
+        return hasher.hexdigest()[:8]
     except Exception as exc:
         logger.warning("failed_to_hash_artifacts exc=%s", exc)
-        short_hash = "nohash"
-
-    git_sha = get_git_sha()
-    if git_sha:
-        return f"{short_hash}_{git_sha}"
-    return short_hash
+        return "nohash"
 
 
 def load_model_and_scaler() -> tuple[LogisticRegression, StandardScaler, str]:
@@ -103,9 +98,12 @@ def load_model_and_scaler() -> tuple[LogisticRegression, StandardScaler, str]:
     return _cached_model, _cached_scaler, _cached_version
 
 
-def load_feature_state() -> dict[str, Any]:
+def load_feature_state(reload: bool = False) -> dict[str, Any]:
     """Load team feature state snapshot."""
     global _cached_feature_state
+    if _cached_feature_state is not None and not reload:
+        return _cached_feature_state
+
     state_path = os.getenv("FEATURE_STATE_PATH", os.path.join("data", "feature_state.json"))
     if not os.path.exists(state_path):
         from scripts.export_feature_state import export_feature_state
@@ -136,22 +134,18 @@ def _compute_rest_days(game_date_str: str, last_game_date_str: str | None) -> fl
         return 3.0
 
 
-def prediction_exists(predictions_dir: str, game_id: str, kind: str, model_version: str) -> bool:
-    """Check if prediction for this game_id + kind + model_version already exists."""
-    pattern = os.path.join(predictions_dir, "*", f"{game_id}_{kind}_{model_version}_*.json")
-    if glob.glob(pattern):
-        return True
-    # Also check generic pattern
-    legacy_pattern = os.path.join(predictions_dir, "*", f"{game_id}_{kind}_*.json")
-    for fpath in glob.glob(legacy_pattern):
-        try:
-            with open(fpath, "r", encoding="utf-8") as f:
-                content = json.load(f)
-                if content.get("model_version") == model_version:
-                    return True
-        except Exception:
-            pass
-    return False
+def find_existing_prediction(predictions_dir: str, game_id: str, kind: str) -> str | None:
+    """Find existing prediction file for (game_id, kind) regardless of model version."""
+    pattern = os.path.join(predictions_dir, "*", f"{game_id}_{kind}_*.json")
+    matches = glob.glob(pattern)
+    if matches:
+        return sorted(matches)[0]
+    return None
+
+
+def prediction_exists(predictions_dir: str, game_id: str, kind: str) -> bool:
+    """Check if prediction for (game_id, kind) already exists."""
+    return find_existing_prediction(predictions_dir, game_id, kind) is not None
 
 
 async def freeze_pregame_prediction(
@@ -165,14 +159,24 @@ async def freeze_pregame_prediction(
 ) -> str | None:
     """Freeze a pregame prediction for a single game.
 
-    Immutable: Never overwrites an existing file for game_id + kind + model_version.
+    Immutable: Keyed strictly on (game_id, kind). If any prediction file exists
+    for this (game_id, kind), returns that existing file path and never writes a second file.
     Safety: Never predicts a game that has already tipped off.
     """
     settings = get_live_settings()
     predictions_dir = settings.predictions_dir
     now_utc = datetime.now(timezone.utc)
 
-    # 1. Check tip-off guard
+    # 1. Check immutability guard FIRST (key is (game_id, kind) only)
+    existing_file = find_existing_prediction(predictions_dir, game_id, kind)
+    if existing_file:
+        logger.info(
+            "prediction_already_exists game_id=%s kind=%s path=%s — returning existing",
+            game_id, kind, existing_file,
+        )
+        return existing_file
+
+    # 2. Check tip-off guard
     if tip_utc is not None:
         if tip_utc.tzinfo is None:
             tip_utc = tip_utc.replace(tzinfo=timezone.utc)
@@ -186,24 +190,23 @@ async def freeze_pregame_prediction(
     else:
         minutes_before_tip = 20.0 if kind == "pregame_t20" else (5.0 if kind == "pregame_t5" else 10.0)
 
-    # 2. Load model & scaler
+    # 3. Update feature state incrementally before predicting
+    try:
+        from nba_live.jobs.update_state import update_feature_state
+        update_feature_state()
+    except Exception as exc:
+        logger.warning("pre_predict_update_state_failed exc=%s", exc)
+
+    # 4. Load model & scaler
     try:
         model, scaler, model_ver = load_model_and_scaler()
     except Exception as exc:
         logger.error("model_load_failed game_id=%s exc=%s", game_id, exc)
         return None
 
-    # 3. Check existing file guard
-    if prediction_exists(predictions_dir, game_id, kind, model_ver):
-        logger.info(
-            "prediction_already_exists game_id=%s kind=%s model_version=%s — skipping",
-            game_id, kind, model_ver,
-        )
-        return None
-
-    # 4. Load feature state
+    # 5. Load feature state snapshot
     try:
-        feature_state = load_feature_state()
+        feature_state = load_feature_state(reload=True)
     except Exception as exc:
         logger.error("feature_state_load_failed game_id=%s exc=%s", game_id, exc)
         return None
@@ -252,10 +255,20 @@ async def freeze_pregame_prediction(
     # Predict
     prob = float(model.predict_proba(df_scaled)[0, 1])
 
+    feature_state_as_of = {
+        "date": feature_state.get("as_of_date"),
+        "last_game_id": feature_state.get("as_of_game_id"),
+    }
+    n_games_applied = feature_state.get("n_games_applied_this_season", 0)
+    git_sha = get_git_sha()
+
     payload = {
         "game_id": game_id,
         "kind": kind,
         "model_version": model_ver,
+        "git_sha": git_sha,
+        "feature_state_as_of": feature_state_as_of,
+        "n_games_applied_this_season": n_games_applied,
         "made_at": now_utc.isoformat(),
         "tip_utc": tip_utc.isoformat() if tip_utc else None,
         "minutes_before_tip": round(minutes_before_tip, 2),
@@ -276,7 +289,7 @@ async def freeze_pregame_prediction(
         json.dump(payload, f, indent=2)
 
     logger.info(
-        "prediction_frozen game_id=%s kind=%s prob=%.4f model_version=%s path=%s",
-        game_id, kind, prob, model_ver, out_path,
+        "prediction_frozen game_id=%s kind=%s prob=%.4f model_version=%s git_sha=%s path=%s",
+        game_id, kind, prob, model_ver, git_sha, out_path,
     )
     return out_path
