@@ -20,7 +20,7 @@ from typing import Any
 
 import httpx
 
-from nba_live.http import fetch_json
+from nba_live.http import fetch_json, fetch_json_with_status
 from nba_live.config import get_live_settings
 
 logger = logging.getLogger(__name__)
@@ -45,43 +45,40 @@ async def fetch_boxscore(
     client: httpx.AsyncClient,
     game_id: str,
 ) -> dict[str, Any] | None:
-    """Fetch the live box score for a specific game.
-
-    Args:
-        client: Active httpx client.
-        game_id: 10-digit NBA game ID string (e.g. ``"0022500976"``).
-
-    Returns:
-        Raw JSON dict (top-level key ``"game"``), or ``None`` if the
-        game hasn't started yet or is otherwise unavailable.
-    """
+    """Fetch the live box score for a specific game."""
     url = f"{_base()}/static/json/liveData/boxscore/boxscore_{game_id}.json"
     return await fetch_json(client, url)
+
+
+async def fetch_boxscore_with_status(
+    client: httpx.AsyncClient,
+    game_id: str,
+) -> tuple[int, dict[str, Any] | None]:
+    """Fetch the live box score with HTTP status code."""
+    url = f"{_base()}/static/json/liveData/boxscore/boxscore_{game_id}.json"
+    return await fetch_json_with_status(client, url)
 
 
 async def fetch_playbyplay(
     client: httpx.AsyncClient,
     game_id: str,
 ) -> dict[str, Any] | None:
-    """Fetch the live play-by-play for a specific game.
-
-    Args:
-        client: Active httpx client.
-        game_id: 10-digit NBA game ID string.
-
-    Returns:
-        Raw JSON dict (top-level key ``"game"`` with an ``"actions"`` list),
-        or ``None`` if unavailable.
-    """
+    """Fetch the live play-by-play for a specific game."""
     url = f"{_base()}/static/json/liveData/playbyplay/playbyplay_{game_id}.json"
     return await fetch_json(client, url)
 
 
-async def fetch_schedule(client: httpx.AsyncClient) -> dict[str, Any] | None:
-    """Fetch the full season schedule.
+async def fetch_playbyplay_with_status(
+    client: httpx.AsyncClient,
+    game_id: str,
+) -> tuple[int, dict[str, Any] | None]:
+    """Fetch the live play-by-play with HTTP status code."""
+    url = f"{_base()}/static/json/liveData/playbyplay/playbyplay_{game_id}.json"
+    return await fetch_json_with_status(client, url)
 
-    Returns:
-        Raw JSON dict, or ``None`` on failure.
-    """
+
+async def fetch_schedule(client: httpx.AsyncClient) -> dict[str, Any] | None:
+    """Fetch the full season schedule."""
     url = f"{_base()}/static/json/staticData/scheduleLeagueV2.json"
     return await fetch_json(client, url)
+

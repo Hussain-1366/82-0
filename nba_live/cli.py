@@ -61,6 +61,22 @@ def cmd_run(args: argparse.Namespace) -> None:
         logger.info("Worker stopped by user (KeyboardInterrupt)")
 
 
+def cmd_backfill(args: argparse.Namespace) -> None:
+    """Backfill completed games for a specific date."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from nba_live.jobs.backfill import run_backfill
+
+    log_level = args.log_level or "INFO"
+    _configure_logging(log_level)
+
+    date_str = args.date
+    if not date_str:
+        date_str = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
+
+    asyncio.run(run_backfill(date_str))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="nba_live",
@@ -77,8 +93,13 @@ def main() -> None:
     run_parser = sub.add_parser("run", help="Start the live ingestion worker")
     run_parser.set_defaults(func=cmd_run)
 
+    backfill_parser = sub.add_parser("backfill", help="Backfill completed games for a date")
+    backfill_parser.add_argument("--date", required=False, default=None, help="Date in YYYY-MM-DD format (defaults to today ET)")
+    backfill_parser.set_defaults(func=cmd_backfill)
+
     args = parser.parse_args()
     args.func(args)
+
 
 
 if __name__ == "__main__":

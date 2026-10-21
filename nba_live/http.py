@@ -199,15 +199,15 @@ async def fetch_json(
         if status == 200:
             return resp.json()
 
-        # 429 / 403 — back off harder (§8.5)
-        if status in {429, 403}:
-            logger.warning("rate_limited_or_blocked status=%d url=%s", status, url)
+        # 429 — rate limited: back off harder (§8.5)
+        if status == 429:
+            logger.warning("rate_limited status=429 url=%s", url)
             await asyncio.sleep(60 + random.uniform(0, 15))
             raise _HTTPError(status, url)
 
-        # 404 / upcoming-game empty → caller handles None
-        if status in {404}:
-            logger.debug("not_found url=%s", url)
+        # 404 / 403 / upcoming-game empty → caller handles None / status
+        if status in {404, 403}:
+            logger.debug("not_available status=%d url=%s", status, url)
             return None
 
         # Other 4xx → don't retry
@@ -223,3 +223,30 @@ async def fetch_json(
     except Exception as exc:
         logger.error("fetch_failed url=%s exc=%s", url, exc)
         return None
+
+
+async def fetch_json_with_status(
+    client: httpx.AsyncClient,
+    url: str,
+    *,
+    max_attempts: int = 3,
+) -> tuple[int, dict[str, Any] | None]:
+    """Fetch a URL and return (status_code, json_dict | None)."""
+    bucket = _get_bucket()
+    await bucket.acquire()
+    try:
+        resp = await client.get(url)
+        status = resp.status_code
+        if status == 200:
+            try:
+                return status, resp.json()
+            except Exception:
+                return status, None
+        return status, None
+    except httpx.TransportError as exc:
+        logger.error("transport_error url=%s exc=%s", url, exc)
+        return 0, None
+    except Exception as exc:
+        logger.error("fetch_failed url=%s exc=%s", url, exc)
+        return 0, None
+
