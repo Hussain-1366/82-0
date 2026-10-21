@@ -1,0 +1,85 @@
+"""CLI entrypoints for the nba_live pipeline.
+
+Commands:
+  run      Start the live ingestion worker (Phase 0: archive-only).
+
+Usage::
+
+    python -m nba_live.cli run
+    python -m nba_live.cli run --log-level DEBUG
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import logging
+import sys
+
+import structlog
+
+
+def _configure_logging(level: str) -> None:
+    """Configure structlog for JSON output."""
+    logging.basicConfig(
+        format="%(message)s",
+        stream=sys.stdout,
+        level=getattr(logging, level.upper(), logging.INFO),
+    )
+    structlog.configure(
+        processors=[
+            structlog.stdlib.filter_by_level,
+            structlog.stdlib.add_log_level,
+            structlog.stdlib.add_logger_name,
+            structlog.processors.TimeStamper(fmt="iso"),
+            structlog.processors.StackInfoRenderer(),
+            structlog.processors.format_exc_info,
+            structlog.processors.JSONRenderer(),
+        ],
+        context_class=dict,
+        logger_factory=structlog.stdlib.LoggerFactory(),
+        wrapper_class=structlog.stdlib.BoundLogger,
+        cache_logger_on_first_use=True,
+    )
+
+
+def cmd_run(args: argparse.Namespace) -> None:
+    """Start the live archive worker."""
+    from nba_live.config import get_live_settings
+    from nba_live.scheduler import run_discovery_loop
+
+    settings = get_live_settings()
+    log_level = args.log_level or settings.log_level
+    _configure_logging(log_level)
+
+    logger = logging.getLogger("nba_live.cli")
+    logger.info("Starting nba_live worker (Phase 0 — archive-only)")
+
+    try:
+        asyncio.run(run_discovery_loop())
+    except KeyboardInterrupt:
+        logger.info("Worker stopped by user (KeyboardInterrupt)")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        prog="nba_live",
+        description="NBA Live data ingestion pipeline",
+    )
+    parser.add_argument(
+        "--log-level",
+        default=None,
+        choices=["DEBUG", "INFO", "WARNING", "ERROR"],
+        help="Override log level from config",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    run_parser = sub.add_parser("run", help="Start the live ingestion worker")
+    run_parser.set_defaults(func=cmd_run)
+
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

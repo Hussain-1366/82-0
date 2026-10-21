@@ -1,0 +1,36 @@
+# Environment
+.env
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+
+# IDE
+.vscode/
+.idea/
+
+# Testing / Linting
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+
+# Data files (Kaggle CSVs, etc.)
+data/*.csv
+data/*.zip
+archive/
+predictions/
+archive_test_tmp/
+scratch/
+validation.patch
+
+Thumbs.db
+.DS_Store
+
+# Safety net
+kaggle.json

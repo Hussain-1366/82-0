@@ -1,0 +1,76 @@
+services:
+  db:
+    image: postgres:16-alpine
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 5s
+      retries: 5
+    restart: unless-stopped
+
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./src:/app/src
+      - app_cache:/app/.cache
+    environment:
+      DATABASE_URL: "postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}"
+      NBA_API_RATE_LIMIT: ${NBA_API_RATE_LIMIT:-1.0}
+      EWMA_HALF_LIFE: ${EWMA_HALF_LIFE:-10}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      PIPELINE_SCHEDULE_HOUR: ${PIPELINE_SCHEDULE_HOUR:-4}
+      PIPELINE_SCHEDULE_MINUTE: ${PIPELINE_SCHEDULE_MINUTE:-0}
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    command: >
+      uvicorn src.api.app:create_app
+      --factory
+      --host 0.0.0.0
+      --port 8000
+      --reload
+    restart: unless-stopped
+
+  worker:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./src:/app/src
+      - ./nba_live:/app/nba_live
+      - ./scripts:/app/scripts
+      - ./archive:/app/archive
+      - ./predictions:/app/predictions
+    environment:
+      DATABASE_URL: "postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}"
+      EWMA_HALF_LIFE: ${EWMA_HALF_LIFE:-10}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LIVE_POLL_SECONDS: ${LIVE_POLL_SECONDS:-15}
+      SCOREBOARD_POLL_SECONDS: ${SCOREBOARD_POLL_SECONDS:-60}
+      PRETIP_POLL_START_MINUTES: ${PRETIP_POLL_START_MINUTES:-90}
+      PREGAME_FREEZE_MINUTES: ${PREGAME_FREEZE_MINUTES:-20}
+      PREGAME_FREEZE_CLOSE_MINUTES: ${PREGAME_FREEZE_CLOSE_MINUTES:-5}
+      FINAL_STABLE_POLLS: ${FINAL_STABLE_POLLS:-3}
+      ARCHIVE_DIR: /app/archive
+      PREDICTIONS_DIR: /app/predictions
+      ALERT_TELEGRAM_TOKEN: ${ALERT_TELEGRAM_TOKEN:-}
+      ALERT_TELEGRAM_CHAT_ID: ${ALERT_TELEGRAM_CHAT_ID:-}
+      ALERT_NO_DATA_MINUTES: ${ALERT_NO_DATA_MINUTES:-5}
+      MODEL_VERSION: ${MODEL_VERSION:-fold5-2024-25}
+      NBA_CDN_BASE_URL: ${NBA_CDN_BASE_URL:-https://cdn.nba.com}
+    command: python -m nba_live.cli run
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  app_cache:
