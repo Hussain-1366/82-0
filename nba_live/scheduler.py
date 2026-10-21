@@ -74,6 +74,7 @@ class GameState:
     # Prediction freeze flags
     pregame_frozen: bool = False
     pregame_close_frozen: bool = False
+    t5_alert_sent: bool = False
 
     @property
     def tip_utc_aware(self) -> datetime.datetime | None:
@@ -171,6 +172,22 @@ async def _poll_game(
                     if not state.pregame_close_frozen and minutes_to_tip <= settings.pregame_freeze_close_minutes:
                         await _try_freeze_prediction(state, "pregame_t5", client)
                         state.pregame_close_frozen = True
+
+                    # Alert if scheduled game has NO pregame prediction at T-5
+                    if minutes_to_tip <= 5.0 and not state.t5_alert_sent:
+                        from nba_live.jobs.pregame_predict import find_existing_prediction
+                        p_t20 = find_existing_prediction(settings.predictions_dir, game_id, "pregame_t20")
+                        p_late = find_existing_prediction(settings.predictions_dir, game_id, "pregame_late")
+                        p_t5 = find_existing_prediction(settings.predictions_dir, game_id, "pregame_t5")
+                        if not (p_t20 or p_late or p_t5):
+                            logger.warning("no_pregame_prediction_at_t5 game_id=%s", game_id)
+                            await send_alert(
+                                f"⚠️ *NBA Live Alert* — scheduled game `{game_id}` "
+                                f"({state.away_tricode} @ {state.home_tricode}) has NO pregame prediction at T-5 "
+                                f"(scheduled tip: {tip.isoformat()}).",
+                                client=client,
+                            )
+                        state.t5_alert_sent = True
 
             # Poll box score for inactives/lineup data
             bs = await fetch_boxscore(client, game_id)
@@ -281,6 +298,12 @@ async def _poll_game(
                     )
                 logger.info("game_finalized game_id=%s", game_id)
                 state.status = GameStatus.FINALIZED
+                # Update feature state incrementally upon game finalization
+                try:
+                    from nba_live.jobs.update_state import update_feature_state
+                    update_feature_state()
+                except Exception as exc:
+                    logger.warning("finalize_update_state_failed game_id=%s exc=%s", game_id, exc)
                 break
 
             record_heartbeat(f"game_poller_{game_id}")
@@ -332,6 +355,13 @@ async def run_discovery_loop() -> None:
     poller_tasks: dict[str, asyncio.Task] = {}
 
     async with get_client() as client:
+        # Incremental state update at worker startup
+        try:
+            from nba_live.jobs.update_state import update_feature_state
+            update_feature_state()
+        except Exception as exc:
+            logger.warning("startup_update_state_failed exc=%s", exc)
+
         await send_alert("🚀 *NBA Live Worker* — started (Phase 0 hardened)", client=client)
         try:
             while True:

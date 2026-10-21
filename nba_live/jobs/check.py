@@ -37,7 +37,7 @@ async def run_check() -> bool:
     results: list[tuple[str, bool, str]] = []
 
     print("\n==========================================")
-    print("NBA Live Pipeline — System Health Check")
+    print("NBA Live Pipeline -- System Health Check")
     print("==========================================")
 
     async with get_client() as client:
@@ -74,14 +74,18 @@ async def run_check() -> bool:
 
         # 3. Test Telegram alert
         try:
-            if settings.alert_telegram_token and settings.alert_telegram_chat_id:
+            if not settings.alert_telegram_token or not settings.alert_telegram_chat_id:
+                results.append((
+                    "Telegram alert",
+                    False,
+                    "FAIL: Telegram not configured (ALERT_TELEGRAM_TOKEN / ALERT_TELEGRAM_CHAT_ID missing in .env)",
+                ))
+            else:
                 sent = await send_alert("🔔 *NBA Live* — test check alert", client=client)
                 if sent:
                     results.append(("Telegram alert", True, "Message delivered successfully"))
                 else:
                     results.append(("Telegram alert", False, "Failed to send message via Telegram Bot API"))
-            else:
-                results.append(("Telegram alert", True, "Disabled (token/chat_id not configured in .env)"))
         except Exception as exc:
             results.append(("Telegram alert", False, str(exc)))
 
