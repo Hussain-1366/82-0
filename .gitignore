@@ -1,17 +1,28 @@
 # Environment
 .env
+.env.*
+!.env.example
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
 
 # Python
 __pycache__/
-*.pyc
-*.pyo
+*.py[cod]
+*$py.class
 *.egg-info/
 dist/
 build/
+*.egg
 
 # IDE
 .vscode/
 .idea/
+*.swp
+*.swo
 
 # Testing / Linting
 .pytest_cache/
@@ -19,18 +30,29 @@ build/
 .ruff_cache/
 htmlcov/
 .coverage
+.coverage.*
 
-# Data files (Kaggle CSVs, etc.)
+# Data files & Live Ingestion Artifacts (CSVs, zips, archives, live runtime data)
 data/*.csv
 data/*.zip
+data/*.duckdb
+data/*.sqlite
+data/dataset/
+data/backups/
 archive/
 predictions/
 archive_test_tmp/
 scratch/
 validation.patch
+*.tmp
+*.log
 
+# OS
 Thumbs.db
 .DS_Store
 
 # Safety net
 kaggle.json
+*.pem
+*.key
+*.cert
