@@ -157,22 +157,20 @@ async def _poll_game(
                     await asyncio.sleep(sleep_s)
                     continue
 
-                # ---- Pregame freeze (T-20) ---- #
-                minutes_to_tip = (tip - now_utc).total_seconds() / 60
-                if (
-                    not state.pregame_frozen
-                    and minutes_to_tip <= settings.pregame_freeze_minutes
-                ):
-                    await _try_freeze_prediction(state, "pregame", client)
-                    state.pregame_frozen = True
+                # ---- Pregame prediction freeze ---- #
+                minutes_to_tip = (tip - now_utc).total_seconds() / 60.0
+                if minutes_to_tip > 0:
+                    # T-20 or late pregame freeze
+                    if not state.pregame_frozen and minutes_to_tip <= settings.pregame_freeze_minutes:
+                        # If more than 18 mins to tip, it's normal t20; otherwise late
+                        kind = "pregame_t20" if minutes_to_tip >= 18.0 else "pregame_late"
+                        await _try_freeze_prediction(state, kind, client)
+                        state.pregame_frozen = True
 
-                # ---- Close freeze (T-5) ---- #
-                if (
-                    not state.pregame_close_frozen
-                    and minutes_to_tip <= settings.pregame_freeze_close_minutes
-                ):
-                    await _try_freeze_prediction(state, "close", client)
-                    state.pregame_close_frozen = True
+                    # T-5 close freeze
+                    if not state.pregame_close_frozen and minutes_to_tip <= settings.pregame_freeze_close_minutes:
+                        await _try_freeze_prediction(state, "pregame_t5", client)
+                        state.pregame_close_frozen = True
 
             # Poll box score for inactives/lineup data
             bs = await fetch_boxscore(client, game_id)
@@ -304,6 +302,7 @@ async def _try_freeze_prediction(
             home_tricode=state.home_tricode,
             away_tricode=state.away_tricode,
             kind=kind,
+            tip_utc=state.tip_utc_aware,
         )
     except Exception as exc:
         logger.error(

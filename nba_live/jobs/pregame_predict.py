@@ -1,57 +1,157 @@
-"""Pregame prediction freeze — Phase 0 implementation.
+"""Pregame prediction freeze — Fast Mode / Phase 0 hardened implementation.
 
-Calls the existing prediction machinery (``predict_date.py`` pattern:
-refit Fold 5 LR from the DB, then predict) and writes the result to a
-timestamped JSON file under ``predictions_dir``.
-
-Design notes:
-- Phase 0 is DB-dependent for the prediction step (requires the training
-  Postgres DB to be accessible).  If the DB is down, the freeze fails
-  loudly and the caller (scheduler) sends an alert.
-- The prediction file is an immutable snapshot — never overwritten.
-  The ``unique`` constraint from Phase 1+ is approximated here by
-  skipping the freeze if a file for (game_id, kind) already exists.
-- Model version is the fixed string from §15 Q6.
-- Two freeze points: ``kind='pregame'`` (T-20) and ``kind='close'`` (T-5).
-
-Output file format::
-
-    predictions/{YYYY-MM-DD}/{game_id}_{kind}_{utc_timestamp}.json
-
-File schema::
-
-    {
-      "game_id": "0022500976",
-      "kind": "pregame",
-      "model_version": "fold5-2024-25",
-      "made_at": "2026-10-22T23:40:00Z",
-      "game_date_et": "2026-10-22",
-      "home_tricode": "OKC",
-      "away_tricode": "MIN",
-      "features": {<raw unscaled feature dict>},
-      "home_win_prob": 0.6825,
-      "contributions": [{...}]
-    }
+Loads the saved Fold 5 LogisticRegression model and fitted StandardScaler from disk.
+Predicts win probabilities using the team feature state snapshot without database dependency.
+Ensures immutable prediction files, model version stamping, and tip-off safety guards.
 """
 
 from __future__ import annotations
 
-import asyncio
 import glob
+import hashlib
 import json
 import logging
 import os
-from datetime import datetime, timezone
+import subprocess
+from datetime import date, datetime, timezone
+from typing import Any
+
+import joblib
+import numpy as np
+from sklearn.linear_model import LogisticRegression
+from sklearn.preprocessing import StandardScaler
 
 from nba_live.config import get_live_settings
 
 logger = logging.getLogger(__name__)
 
+FEATURE_COLUMNS = [
+    "delta_glicko_rating",
+    "delta_ewma_efg",
+    "delta_ewma_tov",
+    "delta_ewma_oreb",
+    "delta_ewma_ftr",
+    "home_glicko_rating",
+    "away_glicko_rating",
+    "home_rest_days",
+    "away_rest_days",
+]
 
-def _prediction_exists(predictions_dir: str, game_id: str, kind: str) -> bool:
-    """Return True if a prediction file for this (game_id, kind) already exists."""
-    pattern = os.path.join(predictions_dir, "*", f"{game_id}_{kind}_*.json")
-    return bool(glob.glob(pattern))
+# Cached in-memory instances
+_cached_model: LogisticRegression | None = None
+_cached_scaler: StandardScaler | None = None
+_cached_version: str | None = None
+_cached_feature_state: dict[str, Any] | None = None
+
+
+def get_git_sha() -> str:
+    """Return the current short git commit SHA, or empty string if unavailable."""
+    try:
+        res = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=2,
+        )
+        if res.returncode == 0:
+            return res.stdout.strip()
+    except Exception:
+        pass
+    return ""
+
+
+def compute_model_version(model_path: str, scaler_path: str) -> str:
+    """Compute short hash of model + scaler files plus git SHA."""
+    hasher = hashlib.sha256()
+    try:
+        with open(model_path, "rb") as f:
+            hasher.update(f.read())
+        with open(scaler_path, "rb") as f:
+            hasher.update(f.read())
+        short_hash = hasher.hexdigest()[:8]
+    except Exception as exc:
+        logger.warning("failed_to_hash_artifacts exc=%s", exc)
+        short_hash = "nohash"
+
+    git_sha = get_git_sha()
+    if git_sha:
+        return f"{short_hash}_{git_sha}"
+    return short_hash
+
+
+def load_model_and_scaler() -> tuple[LogisticRegression, StandardScaler, str]:
+    """Load Fold 5 model, fitted scaler, and computed model_version string."""
+    global _cached_model, _cached_scaler, _cached_version
+    if _cached_model is not None and _cached_scaler is not None and _cached_version is not None:
+        return _cached_model, _cached_scaler, _cached_version
+
+    settings = get_live_settings()
+    model_path = os.getenv("MODEL_PATH", os.path.join("models", "fold5_model.joblib"))
+    scaler_path = os.getenv("SCALER_PATH", os.path.join("models", "fold5_scaler.joblib"))
+
+    if not os.path.exists(model_path) or not os.path.exists(scaler_path):
+        logger.info("Model artifacts not found on disk; running export_model...")
+        from scripts.export_model import export_model
+        export_model(output_dir=os.path.dirname(model_path) or "models")
+
+    _cached_model = joblib.load(model_path)
+    _cached_scaler = joblib.load(scaler_path)
+    _cached_version = compute_model_version(model_path, scaler_path)
+
+    logger.info("model_and_scaler_loaded version=%s", _cached_version)
+    return _cached_model, _cached_scaler, _cached_version
+
+
+def load_feature_state() -> dict[str, Any]:
+    """Load team feature state snapshot."""
+    global _cached_feature_state
+    state_path = os.getenv("FEATURE_STATE_PATH", os.path.join("data", "feature_state.json"))
+    if not os.path.exists(state_path):
+        from scripts.export_feature_state import export_feature_state
+        export_feature_state(output_path=state_path)
+
+    with open(state_path, "r", encoding="utf-8") as f:
+        _cached_feature_state = json.load(f)
+
+    logger.info(
+        "feature_state_loaded as_of=%s source=%s teams_count=%d",
+        _cached_feature_state.get("as_of_date"),
+        _cached_feature_state.get("source"),
+        len(_cached_feature_state.get("teams", {})),
+    )
+    return _cached_feature_state
+
+
+def _compute_rest_days(game_date_str: str, last_game_date_str: str | None) -> float:
+    """Compute rest days matching training logic: (game_date - last_date).days - 1."""
+    if not last_game_date_str:
+        return 3.0  # approximate average
+    try:
+        g_d = date.fromisoformat(game_date_str)
+        l_d = date.fromisoformat(last_game_date_str)
+        days = (g_d - l_d).days - 1
+        return float(max(days, 0))
+    except Exception:
+        return 3.0
+
+
+def prediction_exists(predictions_dir: str, game_id: str, kind: str, model_version: str) -> bool:
+    """Check if prediction for this game_id + kind + model_version already exists."""
+    pattern = os.path.join(predictions_dir, "*", f"{game_id}_{kind}_{model_version}_*.json")
+    if glob.glob(pattern):
+        return True
+    # Also check generic pattern
+    legacy_pattern = os.path.join(predictions_dir, "*", f"{game_id}_{kind}_*.json")
+    for fpath in glob.glob(legacy_pattern):
+        try:
+            with open(fpath, "r", encoding="utf-8") as f:
+                content = json.load(f)
+                if content.get("model_version") == model_version:
+                    return True
+        except Exception:
+            pass
+    return False
 
 
 async def freeze_pregame_prediction(
@@ -60,158 +160,120 @@ async def freeze_pregame_prediction(
     game_date_et: str,
     home_tricode: str,
     away_tricode: str,
-    kind: str = "pregame",
+    kind: str,  # "pregame_t20", "pregame_t5", or "pregame_late"
+    tip_utc: datetime | None = None,
 ) -> str | None:
     """Freeze a pregame prediction for a single game.
 
-    Runs the prediction in a thread pool to avoid blocking the asyncio
-    loop (the underlying SQLAlchemy calls are synchronous).
-
-    Args:
-        game_id: NBA game ID string.
-        game_date_et: ET calendar date (YYYY-MM-DD) — used for the file path.
-        home_tricode: Home team abbreviation (for display).
-        away_tricode: Away team abbreviation (for display).
-        kind: ``"pregame"`` or ``"close"``.
-
-    Returns:
-        Path to the written prediction file, or ``None`` if skipped/failed.
+    Immutable: Never overwrites an existing file for game_id + kind + model_version.
+    Safety: Never predicts a game that has already tipped off.
     """
     settings = get_live_settings()
     predictions_dir = settings.predictions_dir
+    now_utc = datetime.now(timezone.utc)
 
-    if _prediction_exists(predictions_dir, game_id, kind):
+    # 1. Check tip-off guard
+    if tip_utc is not None:
+        if tip_utc.tzinfo is None:
+            tip_utc = tip_utc.replace(tzinfo=timezone.utc)
+        minutes_before_tip = (tip_utc - now_utc).total_seconds() / 60.0
+        if minutes_before_tip <= 0:
+            logger.warning(
+                "prediction_skipped_already_tipped game_id=%s tip_utc=%s now_utc=%s",
+                game_id, tip_utc.isoformat(), now_utc.isoformat(),
+            )
+            return None
+    else:
+        minutes_before_tip = 20.0 if kind == "pregame_t20" else (5.0 if kind == "pregame_t5" else 10.0)
+
+    # 2. Load model & scaler
+    try:
+        model, scaler, model_ver = load_model_and_scaler()
+    except Exception as exc:
+        logger.error("model_load_failed game_id=%s exc=%s", game_id, exc)
+        return None
+
+    # 3. Check existing file guard
+    if prediction_exists(predictions_dir, game_id, kind, model_ver):
         logger.info(
-            "prediction_already_frozen game_id=%s kind=%s — skipping",
-            game_id, kind,
+            "prediction_already_exists game_id=%s kind=%s model_version=%s — skipping",
+            game_id, kind, model_ver,
         )
         return None
+
+    # 4. Load feature state
+    try:
+        feature_state = load_feature_state()
+    except Exception as exc:
+        logger.error("feature_state_load_failed game_id=%s exc=%s", game_id, exc)
+        return None
+
+    teams = feature_state.get("teams", {})
+    home_stats = teams.get(home_tricode, {})
+    away_stats = teams.get(away_tricode, {})
+
+    home_glicko = float(home_stats.get("glicko_rating", 1500.0))
+    away_glicko = float(away_stats.get("glicko_rating", 1500.0))
+    home_efg = float(home_stats.get("ewma_efg_pct", 0.535))
+    away_efg = float(away_stats.get("ewma_efg_pct", 0.535))
+    home_tov = float(home_stats.get("ewma_tov_pct", 0.130))
+    away_tov = float(away_stats.get("ewma_tov_pct", 0.130))
+    home_oreb = float(home_stats.get("ewma_oreb_pct", 0.275))
+    away_oreb = float(away_stats.get("ewma_oreb_pct", 0.275))
+    home_ftr = float(home_stats.get("ewma_ftr", 0.210))
+    away_ftr = float(away_stats.get("ewma_ftr", 0.210))
+
+    home_rest = _compute_rest_days(game_date_et, home_stats.get("last_game_date"))
+    away_rest = _compute_rest_days(game_date_et, away_stats.get("last_game_date"))
+
+    raw_features: dict[str, float] = {
+        "delta_glicko_rating": home_glicko - away_glicko,
+        "delta_ewma_efg": home_efg - away_efg,
+        "delta_ewma_tov": home_tov - away_tov,
+        "delta_ewma_oreb": home_oreb - away_oreb,
+        "delta_ewma_ftr": home_ftr - away_ftr,
+        "home_glicko_rating": home_glicko,
+        "away_glicko_rating": away_glicko,
+        "home_rest_days": home_rest,
+        "away_rest_days": away_rest,
+    }
+
+    # Order raw features exactly as FEATURE_COLUMNS
+    raw_vector = [raw_features[col] for col in FEATURE_COLUMNS]
+    x_raw = np.array([raw_vector], dtype=float)
+
+    # Scale features
+    x_scaled = scaler.transform(x_raw)
+    scaled_features = {col: float(x_scaled[0][i]) for i, col in enumerate(FEATURE_COLUMNS)}
+
+    # Predict
+    prob = float(model.predict_proba(x_scaled)[0, 1])
+
+    payload = {
+        "game_id": game_id,
+        "kind": kind,
+        "model_version": model_ver,
+        "made_at": now_utc.isoformat(),
+        "tip_utc": tip_utc.isoformat() if tip_utc else None,
+        "minutes_before_tip": round(minutes_before_tip, 2),
+        "game_date_et": game_date_et,
+        "home_tricode": home_tricode,
+        "away_tricode": away_tricode,
+        "raw_features": raw_features,
+        "scaled_features": scaled_features,
+        "home_win_prob": round(prob, 4),
+    }
+
+    utc_ts = now_utc.strftime("%Y%m%dT%H%M%SZ")
+    out_dir = os.path.join(predictions_dir, game_date_et)
+    os.makedirs(out_dir, exist_ok=True)
+    out_path = os.path.join(out_dir, f"{game_id}_{kind}_{model_ver}_{utc_ts}.json")
+
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
 
     logger.info(
-        "freezing_prediction game_id=%s kind=%s home=%s away=%s",
-        game_id, kind, home_tricode, away_tricode,
+        "prediction_frozen game_id=%s kind=%s prob=%.4f model_version=%s path=%s",
+        game_id, kind, prob, model_ver, out_path,
     )
-
-    # Run the synchronous prediction logic in a thread pool
-    loop = asyncio.get_running_loop()
-    result = await loop.run_in_executor(
-        None,
-        _run_prediction_sync,
-        game_id,
-        game_date_et,
-        home_tricode,
-        away_tricode,
-        kind,
-        settings.model_version,
-    )
-    return result
-
-
-def _run_prediction_sync(
-    game_id: str,
-    game_date_et: str,
-    home_tricode: str,
-    away_tricode: str,
-    kind: str,
-    model_version: str,
-) -> str | None:
-    """Synchronous prediction logic — runs in a thread executor.
-
-    Replicates the pattern from ``scripts/predict_date.py`` exactly:
-    1. Load training dataset (Fold 5 seasons).
-    2. Fit StandardScaler + LogisticRegression.
-    3. Load features for game_date_et from team_game_features.
-    4. Find the row for game_id (must be is_home=True).
-    5. Predict and write JSON.
-
-    Returns the path to the written file, or None on failure.
-    """
-    try:
-        # Import lazily to avoid circular deps and to keep the live module
-        # usable even if the training DB is not configured.
-        import numpy as np
-        from sklearn.linear_model import LogisticRegression
-        from sklearn.preprocessing import StandardScaler
-
-        from src.database import SessionLocal
-        from src.modeling.dataset import FEATURE_COLUMNS, TARGET_COLUMN, load_training_dataset
-        from scripts.predict_date import load_games_for_date, FOLD5_TRAIN_SEASONS, LR_PARAMS
-    except ImportError as exc:
-        logger.error("prediction_import_error exc=%s", exc)
-        return None
-
-    try:
-        with SessionLocal() as session:
-            df_train = load_training_dataset(session)
-            train_mask = df_train["season"].isin(FOLD5_TRAIN_SEASONS)
-            X_train = df_train.loc[train_mask, FEATURE_COLUMNS].values
-            y_train = df_train.loc[train_mask, TARGET_COLUMN].values
-
-            scaler = StandardScaler()
-            X_train_scaled = scaler.fit_transform(X_train)
-            model = LogisticRegression(**LR_PARAMS)
-            model.fit(X_train_scaled, y_train)
-
-            df_date = load_games_for_date(session, game_date_et)
-
-        if df_date.empty:
-            logger.warning(
-                "no_games_for_date date=%s game_id=%s", game_date_et, game_id,
-            )
-            return None
-
-        # Filter to the specific game_id
-        row_df = df_date[df_date["game_id"] == game_id]
-        if row_df.empty:
-            logger.warning(
-                "game_not_found_in_features game_id=%s date=%s", game_id, game_date_et,
-            )
-            return None
-
-        row = row_df.iloc[0]
-        x_raw = row[FEATURE_COLUMNS].values.reshape(1, -1)
-        x_scaled = scaler.transform(x_raw)
-        prob = float(model.predict_proba(x_scaled)[0, 1])
-
-        coefs = model.coef_[0]
-        contributions = [
-            {"name": feat, "value": float(coefs[i] * x_scaled[0][i])}
-            for i, feat in enumerate(FEATURE_COLUMNS)
-        ]
-        raw_features = {feat: float(row[feat]) for feat in FEATURE_COLUMNS}
-
-        prediction = {
-            "game_id": game_id,
-            "kind": kind,
-            "model_version": model_version,
-            "made_at": datetime.now(timezone.utc).isoformat(),
-            "game_date_et": game_date_et,
-            "home_tricode": home_tricode,
-            "away_tricode": away_tricode,
-            "features": raw_features,
-            "home_win_prob": prob,
-            "contributions": contributions,
-        }
-
-        # Write file
-        settings = get_live_settings()
-        utc_ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        out_dir = os.path.join(settings.predictions_dir, game_date_et)
-        os.makedirs(out_dir, exist_ok=True)
-        out_path = os.path.join(out_dir, f"{game_id}_{kind}_{utc_ts}.json")
-
-        with open(out_path, "w", encoding="utf-8") as f:
-            json.dump(prediction, f, indent=2)
-
-        logger.info(
-            "prediction_frozen game_id=%s kind=%s prob=%.4f path=%s",
-            game_id, kind, prob, out_path,
-        )
-        return out_path
-
-    except Exception as exc:
-        logger.error(
-            "prediction_failed game_id=%s kind=%s exc=%s",
-            game_id, kind, exc, exc_info=True,
-        )
-        return None
+    return out_path
