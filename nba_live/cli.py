@@ -77,6 +77,18 @@ def cmd_backfill(args: argparse.Namespace) -> None:
     asyncio.run(run_backfill(date_str))
 
 
+def cmd_check(args: argparse.Namespace) -> None:
+    """Run health checks on pipeline components."""
+    from nba_live.jobs.check import run_check
+
+    log_level = args.log_level or "WARNING"
+    _configure_logging(log_level)
+
+    passed = asyncio.run(run_check())
+    if not passed:
+        sys.exit(1)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="nba_live",
@@ -97,8 +109,12 @@ def main() -> None:
     backfill_parser.add_argument("--date", required=False, default=None, help="Date in YYYY-MM-DD format (defaults to today ET)")
     backfill_parser.set_defaults(func=cmd_backfill)
 
+    check_parser = sub.add_parser("check", help="Run health check on live pipeline components")
+    check_parser.set_defaults(func=cmd_check)
+
     args = parser.parse_args()
     args.func(args)
+
 
 
 

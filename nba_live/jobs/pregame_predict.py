@@ -238,16 +238,19 @@ async def freeze_pregame_prediction(
         "away_rest_days": away_rest,
     }
 
+    import pandas as pd
+
     # Order raw features exactly as FEATURE_COLUMNS
     raw_vector = [raw_features[col] for col in FEATURE_COLUMNS]
-    x_raw = np.array([raw_vector], dtype=float)
+    df_raw = pd.DataFrame([raw_vector], columns=FEATURE_COLUMNS)
 
     # Scale features
-    x_scaled = scaler.transform(x_raw)
+    x_scaled = scaler.transform(df_raw)
     scaled_features = {col: float(x_scaled[0][i]) for i, col in enumerate(FEATURE_COLUMNS)}
+    df_scaled = pd.DataFrame(x_scaled, columns=FEATURE_COLUMNS)
 
     # Predict
-    prob = float(model.predict_proba(x_scaled)[0, 1])
+    prob = float(model.predict_proba(df_scaled)[0, 1])
 
     payload = {
         "game_id": game_id,

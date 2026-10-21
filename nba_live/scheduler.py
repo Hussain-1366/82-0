@@ -332,32 +332,41 @@ async def run_discovery_loop() -> None:
     poller_tasks: dict[str, asyncio.Task] = {}
 
     async with get_client() as client:
-        while True:
-            try:
-                await _discovery_tick(game_states, poller_tasks, client)
-                record_heartbeat("discovery_loop")
+        await send_alert("🚀 *NBA Live Worker* — started (Phase 0 hardened)", client=client)
+        try:
+            while True:
+                try:
+                    await _discovery_tick(game_states, poller_tasks, client)
+                    record_heartbeat("discovery_loop")
 
-                # Heartbeat alert check
-                live_ids = [
-                    gid for gid, gs in game_states.items()
-                    if gs.status == GameStatus.LIVE
-                ]
-                if live_ids:
-                    await check_stale_games(live_ids, client)
+                    # Heartbeat alert check
+                    live_ids = [
+                        gid for gid, gs in game_states.items()
+                        if gs.status == GameStatus.LIVE
+                    ]
+                    if live_ids:
+                        await check_stale_games(live_ids, client)
 
-            except asyncio.CancelledError:
-                logger.info("discovery_loop_cancelled — shutting down")
-                for task in poller_tasks.values():
-                    task.cancel()
-                raise
-            except Exception as exc:
-                logger.error("discovery_loop_error exc=%s", exc, exc_info=True)
-                await send_alert(
-                    f"⚠️ *NBA Live* — discovery loop error: `{exc}`",
-                    client=client,
-                )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.error("discovery_loop_error exc=%s", exc, exc_info=True)
+                    await send_alert(
+                        f"⚠️ *NBA Live* — discovery loop error: `{exc}`",
+                        client=client,
+                    )
 
-            await asyncio.sleep(settings.scoreboard_poll_seconds)
+                await asyncio.sleep(settings.scoreboard_poll_seconds)
+        except asyncio.CancelledError:
+            logger.info("discovery_loop_cancelled — shutting down")
+            for task in poller_tasks.values():
+                task.cancel()
+            await send_alert("🛑 *NBA Live Worker* — stopped gracefully", client=client)
+            raise
+        except Exception as exc:
+            logger.error("worker_fatal_error exc=%s", exc, exc_info=True)
+            await send_alert(f"🚨 *NBA Live Worker* — fatal crash: `{exc}`", client=client)
+            raise
 
 
 async def _discovery_tick(
