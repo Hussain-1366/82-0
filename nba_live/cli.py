@@ -89,6 +89,21 @@ def cmd_check(args: argparse.Namespace) -> None:
         sys.exit(1)
 
 
+def cmd_update_state(args: argparse.Namespace) -> None:
+    """Incrementally update feature state from finalized games in archive."""
+    from nba_live.jobs.update_state import update_feature_state
+
+    log_level = args.log_level or "INFO"
+    _configure_logging(log_level)
+
+    res = update_feature_state()
+    print(f"\nFeature State Update Summary:")
+    print(f"  As of Date:                  {res.get('as_of_date')}")
+    print(f"  As of Game ID:               {res.get('as_of_game_id')}")
+    print(f"  2026-27 Games Applied:       {res.get('n_games_applied_this_season', 0)}")
+    print(f"  Total Games Applied:         {len(res.get('applied_game_ids', []))}\n")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="nba_live",
@@ -112,7 +127,11 @@ def main() -> None:
     check_parser = sub.add_parser("check", help="Run health check on live pipeline components")
     check_parser.set_defaults(func=cmd_check)
 
+    update_state_parser = sub.add_parser("update_state", help="Update feature state from archive")
+    update_state_parser.set_defaults(func=cmd_update_state)
+
     args = parser.parse_args()
+
     args.func(args)
 
 

@@ -14,14 +14,14 @@
       "ewma_ftr": 0.228
     },
     "BOS": {
-      "glicko_rating": 1690.5,
-      "glicko_rd": 85.0,
-      "glicko_vol": 0.06,
-      "last_game_date": "2026-06-12",
-      "ewma_efg_pct": 0.558,
-      "ewma_tov_pct": 0.119,
-      "ewma_oreb_pct": 0.278,
-      "ewma_ftr": 0.198
+      "glicko_rating": 1656.882,
+      "glicko_rd": 84.418,
+      "glicko_vol": 0.060007,
+      "last_game_date": "2026-10-20",
+      "ewma_efg_pct": 0.55769,
+      "ewma_tov_pct": 0.11931,
+      "ewma_oreb_pct": 0.276976,
+      "ewma_ftr": 0.199835
     },
     "BKN": {
       "glicko_rating": 1440.2,
@@ -84,14 +84,14 @@
       "ewma_ftr": 0.205
     },
     "DET": {
-      "glicko_rating": 1380.1,
-      "glicko_rd": 85.0,
-      "glicko_vol": 0.06,
-      "last_game_date": "2026-04-14",
-      "ewma_efg_pct": 0.515,
-      "ewma_tov_pct": 0.152,
-      "ewma_oreb_pct": 0.272,
-      "ewma_ftr": 0.218
+      "glicko_rating": 1413.718,
+      "glicko_rd": 84.418,
+      "glicko_vol": 0.060007,
+      "last_game_date": "2026-10-20",
+      "ewma_efg_pct": 0.51616,
+      "ewma_tov_pct": 0.151693,
+      "ewma_oreb_pct": 0.275137,
+      "ewma_ftr": 0.224959
     },
     "GSW": {
       "glicko_rating": 1518.2,
@@ -194,24 +194,24 @@
       "ewma_ftr": 0.221
     },
     "NYK": {
-      "glicko_rating": 1585.4,
-      "glicko_rd": 85.0,
-      "glicko_vol": 0.06,
-      "last_game_date": "2026-05-18",
-      "ewma_efg_pct": 0.539,
-      "ewma_tov_pct": 0.121,
-      "ewma_oreb_pct": 0.315,
-      "ewma_ftr": 0.212
+      "glicko_rating": 1563.953,
+      "glicko_rd": 83.338,
+      "glicko_vol": 0.060001,
+      "last_game_date": "2026-10-20",
+      "ewma_efg_pct": 0.534116,
+      "ewma_tov_pct": 0.12114,
+      "ewma_oreb_pct": 0.312704,
+      "ewma_ftr": 0.215397
     },
     "OKC": {
-      "glicko_rating": 1722.44,
-      "glicko_rd": 85.0,
-      "glicko_vol": 0.06,
-      "last_game_date": "2026-06-10",
-      "ewma_efg_pct": 0.545,
-      "ewma_tov_pct": 0.125,
-      "ewma_oreb_pct": 0.26,
-      "ewma_ftr": 0.2
+      "glicko_rating": 1728.804,
+      "glicko_rd": 84.356,
+      "glicko_vol": 0.059999,
+      "last_game_date": "2026-10-20",
+      "ewma_efg_pct": 0.544156,
+      "ewma_tov_pct": 0.124722,
+      "ewma_oreb_pct": 0.258294,
+      "ewma_ftr": 0.200475
     },
     "ORL": {
       "glicko_rating": 1528.9,
@@ -224,14 +224,14 @@
       "ewma_ftr": 0.245
     },
     "PHI": {
-      "glicko_rating": 1545.2,
-      "glicko_rd": 85.0,
-      "glicko_vol": 0.06,
-      "last_game_date": "2026-05-01",
-      "ewma_efg_pct": 0.536,
-      "ewma_tov_pct": 0.124,
-      "ewma_oreb_pct": 0.282,
-      "ewma_ftr": 0.235
+      "glicko_rating": 1566.647,
+      "glicko_rd": 83.338,
+      "glicko_vol": 0.060001,
+      "last_game_date": "2026-10-20",
+      "ewma_efg_pct": 0.53336,
+      "ewma_tov_pct": 0.123201,
+      "ewma_oreb_pct": 0.275286,
+      "ewma_ftr": 0.238088
     },
     "PHX": {
       "glicko_rating": 1538.6,
@@ -264,14 +264,14 @@
       "ewma_ftr": 0.201
     },
     "SAS": {
-      "glicko_rating": 1425.3,
-      "glicko_rd": 85.0,
-      "glicko_vol": 0.06,
-      "last_game_date": "2026-04-14",
-      "ewma_efg_pct": 0.53,
-      "ewma_tov_pct": 0.146,
-      "ewma_oreb_pct": 0.264,
-      "ewma_ftr": 0.199
+      "glicko_rating": 1418.936,
+      "glicko_rd": 84.356,
+      "glicko_vol": 0.059999,
+      "last_game_date": "2026-10-20",
+      "ewma_efg_pct": 0.525975,
+      "ewma_tov_pct": 0.144765,
+      "ewma_oreb_pct": 0.261686,
+      "ewma_ftr": 0.202153
     },
     "TOR": {
       "glicko_rating": 1435.5,
@@ -303,5 +303,13 @@
       "ewma_oreb_pct": 0.245,
       "ewma_ftr": 0.202
     }
-  }
+  },
+  "as_of_game_id": "0022600003",
+  "applied_game_ids": [
+    "0022600001",
+    "0022600002",
+    "0022600003"
+  ],
+  "n_games_applied_this_season": 3,
+  "updated_at": "2026-10-21T18:28:11.889952+00:00"
 }
